@@ -26,6 +26,10 @@ footer{position:sticky;bottom:0;background:#fff;border-top:2px solid #e8e4d8;pad
 .hint{margin:14px;font-size:13px;color:#777;text-align:center}
 #empty{margin:40px 20px;text-align:center;color:#555;font-size:16px;line-height:1.5}
 [hidden]{display:none!important}
+.boxsum{margin-top:10px;padding:10px 12px;border-radius:8px;font-weight:700;font-size:16px;line-height:1.35}
+.boxsum.ok{background:#e3f1e4;color:#1e5e22} .boxsum.short{background:#fdecd9;color:#8a4a10} .boxsum.wait{background:#f1efe8;color:#555}
+#boxft{font-weight:800;font-size:15px;padding:6px 9px;border-radius:7px} #boxft.ok{background:#e3f1e4;color:#1e5e22} #boxft.short{background:#fdecd9;color:#8a4a10} #boxft.wait{background:#f1efe8;color:#555}
+.boxsum small{display:block;font-weight:400;font-size:14px;margin-top:3px}
 </style></head><body>
 <header><h1 id="head">Pack list</h1><p id="sub"></p></header>
 <div id="empty" hidden>This page opens from the <b>Open pack list</b> link in
@@ -152,13 +156,60 @@ function render() {
           state.d[k] = !state.d[k]; row.classList.toggle('done', !!state.d[k]); save(); prog(); mail();
         });
         var inp = row.querySelector('input');
-        if (inp) inp.addEventListener('input', function () { state.w[k] = inp.value; save(); mail(); });
+        if (inp) inp.addEventListener('input', function () { state.w[k] = inp.value; save(); mail(); sums(); });
         d.appendChild(row);
       });
     });
+    if (DATA.floor) { var bs = document.createElement('div'); bs.className = 'boxsum'; bs.id = 'bs' + s.stop; d.appendChild(bs); }
     c.appendChild(d);
   });
-  prog(); mail();
+  prog(); mail(); sums();
+}
+// Farmer's Choice boxes only (DATA.floor set, each line carries its store $/lb as p): running box value at
+// the weights typed so far, against the floor. Delivery pack lists never carry floor, so nothing shows.
+function usd(v) { return '$' + v.toFixed(2); }
+function boxTotal(s) {
+  var t = 0, est = 0, left = 0;
+  s.lines.forEach(function (l) {
+    var w = parseFloat(wOf(l));
+    if (w > 0) t += l.p * w; else { left++; est += l.p * (l.w || 0); }
+  });
+  return {t: t, est: est, left: left};
+}
+function sums() {
+  if (!DATA.floor) return;
+  var ft = document.getElementById('boxft');
+  if (!ft) { ft = document.createElement('div'); ft.id = 'boxft';
+    document.querySelector('footer').insertBefore(ft, document.getElementById('mailbtn')); }
+  var worst = 'ok', parts = [];
+  DATA.stops.forEach(function (s) {
+    var b = boxTotal(s), st = b.t >= DATA.floor ? 'ok' : (b.left ? 'wait' : 'short');
+    if (st === 'short' || (st === 'wait' && worst === 'ok')) worst = st;
+    parts.push((DATA.stops.length > 1 ? 'Box ' + s.stop + ' ' : '') + usd(b.t).replace(/\.\d\d$/, '') +
+      (st === 'ok' ? ' OK' : st === 'short' ? ' SHORT' : ''));
+  });
+  ft.className = worst; ft.textContent = parts.join(' | ') + ' of ' + usd(DATA.floor).replace(/\.\d\d$/, '');
+  DATA.stops.forEach(function (s) {
+    var el = document.getElementById('bs' + s.stop); if (!el) return;
+    var b = boxTotal(s), f = DATA.floor, gap = f - b.t;
+    if (gap <= 0) {
+      el.className = 'boxsum ok';
+      el.innerHTML = 'Box total ' + usd(b.t) + '. OK, ' + usd(-gap) + ' over ' + usd(f) + '.' +
+        (b.left ? '<small>' + b.left + ' pack' + (b.left > 1 ? 's' : '') + ' still to weigh.</small>' : '');
+    } else if (b.left) {
+      el.className = 'boxsum wait';
+      el.innerHTML = usd(b.t) + ' so far, ' + b.left + ' pack' + (b.left > 1 ? 's' : '') + ' to go' +
+        '<small>Those usually add about ' + usd(b.est) + '. Needs ' + usd(f) + '.</small>';
+    } else {
+      var adds = (DATA.adds || []).filter(function (a) { return a.v >= gap + 1; })
+        .sort(function (x, y) { return x.v - y.v; }).slice(0, 3);
+      el.className = 'boxsum short';
+      el.innerHTML = 'Box total ' + usd(b.t) + ', ' + usd(gap) + ' short of ' + usd(f) + '.' +
+        '<small>Add one pack' + (adds.length ? ': ' + adds.map(function (a) {
+          return a.n.replace(/[<>&]/g, '') + ' (about ' + usd(a.v) + ')'; }).join(', ') : ' worth more than ' + usd(gap)) +
+        '.</small>';
+    }
+  });
 }
 function bodyText() {
   var out = ['PACK WEIGHTS ' + DATA.date + ' ' + DATA.route], all = lines(), done = 0;
@@ -170,6 +221,7 @@ function bodyText() {
       ? k + ' [pkg] ' + nm + ' x' + l.qty + (state.d[k] ? ' OK' : ' UNPACKED')
       : k + ' ' + nm + ' = ' + (wOf(l) || '?') + ' lb' + (state.d[k] ? '' : ' UNPACKED'));
   });
+  if (DATA.floor) DATA.stops.forEach(function (s) { out.push(s.name + ' total ' + usd(boxTotal(s).t)); });
   out.push('packed ' + done + '/' + all.length); out.push('END');
   return out.join('\n');
 }
